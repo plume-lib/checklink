@@ -1,7 +1,8 @@
 #! /usr/bin/env python3
 # Requires Python 3.6 or later because of use of f-strings.
 
-r"""This script allows you to ignore transient errors in checklink output.
+r"""Report the errors that appear in every one of several checklink outputs.
+
 Run it like this:
   checklink-persistent-errors BASENAME N
 BASENAME is a prefix for files containing the output of the checklink program.
@@ -14,8 +15,11 @@ checklink, and it only reports the errors that appear in all of them.
 
 For example, you might put in your crontab file:
   pl=/homes/gws/mernst/bin/src/plume-lib
-  00 20 * * *	$pl/bin/checklink -q -r `grep -v '^#' $pl/bin/checklink-args.txt` http://www.cs.washington.edu/education/courses/cse140/13wi/ > /scratch/mernst/checklink-output/140.txt-`date +\%Y\%m\%d` 2>&1
-  59 20 * * *	$pl/bin/checklink-persistent-errors /scratch/mernst/checklink-output/140.txt 2
+  args=/homes/gws/mernst/bin/src/plume-lib/bin/checklink-args.txt
+  site=http://www.cs.washington.edu/education/courses/cse140/13wi/
+  out=/scratch/mernst/checklink-output/140.txt
+  00 20 * * *	$pl/bin/checklink -q -r `grep -v '^#' $args` $site > $out-`date +\%Y\%m\%d` 2>&1
+  59 20 * * *	$pl/bin/checklink-persistent-errors $out 2
 where the first job runs checklink every day, saving the output to a file,
 and the second job reports all errors that are in the two most recent files.
 """
@@ -23,11 +27,10 @@ and the second job reports all errors that are in the two most recent files.
 # This script could optionally delete older output files.
 # But, they are small and there is no harm in keeping them around indefinitely.
 
-import glob
-import os
 import re
 import sys
 from collections.abc import Generator
+from pathlib import Path
 from typing import Any, TextIO
 
 # For debugging
@@ -44,28 +47,34 @@ DEBUG_INTERSECTION = False
 
 
 def nonesorter(a: Any) -> Any:
-    """Maps None to the empty string, for sorting."""
+    """Return the empty string if `a` is falsy, and `a` otherwise; used as a sort key.
+
+    Returns:
+        the empty string if `a` is falsy, and `a` otherwise
+    """
     if not a:
         return ""
     return a
 
 
 def main() -> None:
-    """Main routine for checklink-persistent-errors.
-    Takes 2 arguments, a basename and a number of files to read."""
+    """Print the errors that appear in every one of the most recent checklink output files.
 
+    Reads 2 command-line arguments, a basename and a number of files to read.
+    """
     if len(sys.argv) != 3:
         print(f"{sys.argv[0]} requires exactly 2 arguments, got {len(sys.argv) - 1}")
         sys.exit(1)
     basename = sys.argv[1]
     instances = int(sys.argv[2])
 
-    files = glob.glob(basename + "*")
+    base = Path(basename)
+    files = list(base.parent.glob(base.name + "*"))
     if len(files) < instances:
         sys.exit(0)
 
     # Sort by file time
-    files.sort(key=lambda x: os.stat(x).st_mtime)
+    files.sort(key=lambda x: x.stat().st_mtime)
 
     # results is a list of maps
     results = []
@@ -103,7 +112,11 @@ def main() -> None:
 
 
 def paragraphs(fileobj: TextIO, separator: str = "\n") -> Generator[str]:
-    """Yield each paragraph from fileobj, one by one."""
+    """Yield each paragraph from `fileobj`, one by one.
+
+    Yields:
+        each paragraph of `fileobj`, including its line terminators
+    """
     if separator[-1:] != "\n":
         separator += "\n"
     paragraph: list[str] = []
@@ -123,39 +136,42 @@ LISTOF2 = "\nList of redirects\n"
 
 
 def parse_checklink_output_file(
-    checklink_output_file: str,
+    checklink_output_file: Path,
 ) -> dict[str | None, list[str]]:
-    "Returns a map from URLs to list of problem reports for the URL"
+    """Return a map from each URL to the list of problem reports for the URL.
+
+    Returns:
+        a map from each URL in `checklink_output_file` to its problem reports
+    """
     debug_print(DEBUG_PARSING, f"parse_checklink_output_file({checklink_output_file})")
     result: dict[str | None, list[str]] = {}
     url = None
-    with open(checklink_output_file) as file:
-        for para in file.read().split("\n\n"):  # paragraphs
-            debug_print(DEBUG_PARSING, f"url = {url}, paragraph = <<<{para}>>>")
-            if re.match("\n?Processing\t", para):
-                url = para
-                continue
-            if para in (
-                "----------------------------------------",
-                # for very first record
-                "\n----------------------------------------",
-                # for empty file
-                "",
-            ):
-                url = None
-                continue
-            para = para.removeprefix(LISTOF1)
-            para = para.removeprefix(LISTOF2)
-            para = para.removesuffix("\n")
-            debug_print(DEBUG_PARSING, f"Cleaned-up paragraph: <<<{para}>>>")
-            ## This occurs if checklink prints an error before the first URL.
-            # if url is None:
-            #     print("bad url None for <<<%s>>>" % para)
-            if url not in result:
-                result[url] = []
-            debug_print(DEBUG_PARSING, f"adding to result[{url}]: <<<{para}>>>")
-            result[url].append(para)
-            debug_print(DEBUG_PARSING, f"result = {result}")
+    for para in checklink_output_file.read_text().split("\n\n"):  # paragraphs
+        debug_print(DEBUG_PARSING, f"url = {url}, paragraph = <<<{para}>>>")
+        if re.match(r"\n?Processing\t", para):
+            url = para
+            continue
+        if para in (
+            "----------------------------------------",
+            # for very first record
+            "\n----------------------------------------",
+            # for empty file
+            "",
+        ):
+            url = None
+            continue
+        para = para.removeprefix(LISTOF1)
+        para = para.removeprefix(LISTOF2)
+        para = para.removesuffix("\n")
+        debug_print(DEBUG_PARSING, f"Cleaned-up paragraph: <<<{para}>>>")
+        ## This occurs if checklink prints an error before the first URL.
+        # if url is None:
+        #     print("bad url None for <<<%s>>>" % para)
+        if url not in result:
+            result[url] = []
+        debug_print(DEBUG_PARSING, f"adding to result[{url}]: <<<{para}>>>")
+        result[url].append(para)
+        debug_print(DEBUG_PARSING, f"result = {result}")
 
     debug_print(
         DEBUG_PARSING,
