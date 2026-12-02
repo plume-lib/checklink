@@ -27,7 +27,8 @@ import glob
 import os
 import re
 import sys
-from typing import Any, Generator, TextIO
+from collections.abc import Generator
+from typing import Any, TextIO
 
 # For debugging
 # import pprint
@@ -68,7 +69,7 @@ def main() -> None:
 
     # results is a list of maps
     results = []
-    for i in range(0, instances):
+    for i in range(instances):
         this_file = files[-(i + 1)]
         results.append(parse_checklink_output_file(this_file))
 
@@ -90,14 +91,14 @@ def main() -> None:
             debug_print(DEBUG_PRINTING, f"persistent at end of loop = {persistent}")
         debug_print(DEBUG_PRINTING, f"final persistent = {persistent}")
         if persistent:  # equivalent to "if len(persistent > 0)"
-            print("")
+            print()
             print("----------------------------------------")
             if url:
-                print("")
+                print()
                 print(url)
             # It's not worth outputting "List of broken links and other issues:"
             for report in persistent:
-                print("")
+                print()
                 print(report)
 
 
@@ -143,12 +144,9 @@ def parse_checklink_output_file(
             ):
                 url = None
                 continue
-            if para.startswith(LISTOF1):
-                para = para[len(LISTOF1) :]
-            if para.startswith(LISTOF2):
-                para = para[len(LISTOF2) :]
-            if para.endswith("\n"):
-                para = para[:-1]
+            para = para.removeprefix(LISTOF1)
+            para = para.removeprefix(LISTOF2)
+            para = para.removesuffix("\n")
             debug_print(DEBUG_PARSING, f"Cleaned-up paragraph: <<<{para}>>>")
             ## This occurs if checklink prints an error before the first URL.
             # if url is None:
