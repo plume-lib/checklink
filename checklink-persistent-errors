@@ -1,5 +1,5 @@
 #! /usr/bin/env python3
-# Requires Python 3.6 or later because of use of f-strings.
+# Requires Python 3.10 or later because of the use of `X | None` in type annotations.
 
 r"""Report the errors that appear in every one of several checklink outputs.
 
